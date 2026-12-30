@@ -7,10 +7,14 @@ SHOW_BACKUP_TOOLS = os.getenv("SHOW_BACKUP_TOOLS", "false").lower() == "true"
 SAVE_PDF_TO_DISK = os.getenv("SAVE_PDF_TO_DISK", "false").lower() == "true"
 PDF_OUTPUT_DIR = "data/pdfs"
 
-# Identidade visual hospitalar
+# Identidade visual hospitalar e logo
 NOME_INSTITUICAO = "Sistema de Precificação Cirúrgica"
 COR_PRIMARIA = "#0F4C81"     # Azul institucional
 COR_DESTAQUE = "#0D7377"     # Verde-petróleo clínico
+
+LOGO_PATH = os.getenv("LOGO_PATH", "assets/logo.png")
+LOGO_PDF_PATH = os.getenv("LOGO_PDF_PATH", "assets/logo.png")
+LOGO_SIZE_SIDEBAR = 140
 
 # Padronizacao de icones (Material Symbols nativos do Streamlit)
 ICON_APP = ":material/local_hospital:"
