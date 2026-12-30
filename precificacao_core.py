@@ -1138,7 +1138,7 @@ def gerar_pdf_fechamento(estudo: dict, resumo: dict | None = None) -> tuple[byte
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import mm
     from reportlab.pdfgen import canvas
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     res = resumo or montar_resumo_estudo(estudo)
     cad = estudo.get("cadastro", {})
@@ -1201,18 +1201,48 @@ def gerar_pdf_fechamento(estudo: dict, resumo: dict | None = None) -> tuple[byte
     s_tc = ParagraphStyle("tc", parent=styles["Normal"], fontName="Helvetica", fontSize=7.6, textColor=texto_cor, leading=9.8)
     s_tr = ParagraphStyle("tr", parent=s_tc, alignment=2)
 
+    logo_img = None
+    try:
+        import config as cfg_pdf
+        logo_cand = Path(getattr(cfg_pdf, "LOGO_PDF_PATH", "assets/logo.png"))
+        if not logo_cand.is_absolute():
+            logo_cand = Path(__file__).resolve().parent / logo_cand
+        if logo_cand.exists():
+            img = Image(str(logo_cand))
+            img.drawHeight = 11 * mm
+            aspect = (img.imageWidth / img.imageHeight) if img.imageHeight else 1.0
+            img.drawWidth = min(img.drawHeight * aspect, 30 * mm)
+            logo_img = img
+    except Exception:
+        logo_img = None
+
     story = []
-    hdr = Table([[
-        [
-            Paragraph(f"Fechamento de Pacote — {txt(estudo.get('id'))} v{txt(estudo.get('versao'), '1')}", s_h),
-            Paragraph(f"Procedimento: {txt(cad.get('procedimento'))}", s_sub),
-        ],
-        [
-            Paragraph("STATUS", ParagraphStyle("stl", parent=s_sub, alignment=2, fontSize=7)),
-            Paragraph(txt(estudo.get("status"), "Rascunho").upper(), ParagraphStyle("stv", parent=s_h, alignment=2, fontSize=10.5)),
-            Paragraph(txt(estudo.get("atualizado_em")), ParagraphStyle("std", parent=s_sub, alignment=2, fontSize=7.5)),
-        ],
-    ]], colWidths=[largura * 0.72, largura * 0.28])
+    if logo_img is not None:
+        hdr = Table([[
+            logo_img,
+            [
+                Paragraph(f"Fechamento de Pacote — {txt(estudo.get('id'))} v{txt(estudo.get('versao'), '1')}", s_h),
+                Paragraph(f"Procedimento: {txt(cad.get('procedimento'))}", s_sub),
+            ],
+            [
+                Paragraph("STATUS", ParagraphStyle("stl", parent=s_sub, alignment=2, fontSize=7)),
+                Paragraph(txt(estudo.get("status"), "Rascunho").upper(), ParagraphStyle("stv", parent=s_h, alignment=2, fontSize=10.5)),
+                Paragraph(txt(estudo.get("atualizado_em")), ParagraphStyle("std", parent=s_sub, alignment=2, fontSize=7.5)),
+            ],
+        ]], colWidths=[largura * 0.16, largura * 0.58, largura * 0.26])
+    else:
+        hdr = Table([[
+            [
+                Paragraph(f"Fechamento de Pacote — {txt(estudo.get('id'))} v{txt(estudo.get('versao'), '1')}", s_h),
+                Paragraph(f"Procedimento: {txt(cad.get('procedimento'))}", s_sub),
+            ],
+            [
+                Paragraph("STATUS", ParagraphStyle("stl", parent=s_sub, alignment=2, fontSize=7)),
+                Paragraph(txt(estudo.get("status"), "Rascunho").upper(), ParagraphStyle("stv", parent=s_h, alignment=2, fontSize=10.5)),
+                Paragraph(txt(estudo.get("atualizado_em")), ParagraphStyle("std", parent=s_sub, alignment=2, fontSize=7.5)),
+            ],
+        ]], colWidths=[largura * 0.72, largura * 0.28])
+
     hdr.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), primaria),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
