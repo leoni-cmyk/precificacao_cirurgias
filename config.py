@@ -1,0 +1,21 @@
+import os
+
+# Mude para True apenas se precisar exibir backup manual durante testes no Streamlit Cloud
+SHOW_BACKUP_TOOLS = os.getenv("SHOW_BACKUP_TOOLS", "false").lower() == "true"
+
+# Em maquina local / intranet, salva tambem uma copia fisica do PDF em data/pdfs/
+SAVE_PDF_TO_DISK = os.getenv("SAVE_PDF_TO_DISK", "false").lower() == "true"
+PDF_OUTPUT_DIR = "data/pdfs"
+
+# Identidade visual hospitalar
+NOME_INSTITUICAO = "Hospital — Gestão de Custos & Precificação"
+COR_PRIMARIA = "#0F4C81"     # Azul institucional
+COR_DESTAQUE = "#0D7377"     # Verde-petróleo clínico
+
+# Padronizacao de icones (Material Symbols nativos do Streamlit)
+ICON_APP = ":material/local_hospital:"
+ICON_INICIAR = ":material/request_quote:"
+ICON_REVISAO = ":material/medical_services:"
+ICON_SIMULACAO = ":material/calculate:"
+ICON_PDF = ":material/picture_as_pdf:"
+ICON_NOVO = ":material/add_circle:"
