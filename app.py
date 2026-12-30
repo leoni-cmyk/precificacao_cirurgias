@@ -935,13 +935,14 @@ def pagina_parametros():
 
 
 if _logo_ui:
-    largura_logo = int(getattr(cfg, "LOGO_SIZE_SIDEBAR", 220))
-    _, col_logo, _ = st.sidebar.columns([0.1, 0.8, 0.1])
+    largura_logo = int(getattr(cfg, "LOGO_SIZE_SIDEBAR", 145))
+    _, col_logo, _ = st.sidebar.columns([0.14, 0.72, 0.14])
     with col_logo:
         st.image(_logo_ui, width=largura_logo)
 
 st.sidebar.markdown(
-    f"<h1 style='text-align:center;font-size:1.55rem;line-height:1.2;margin-top:0.25rem;'>{cfg.NOME_INSTITUICAO}</h1>",
+    f"<div style='text-align:center;font-size:1.3rem;font-weight:700;line-height:1.22;"
+    f"margin:0.45rem 0 0.85rem 0;'>{cfg.NOME_INSTITUICAO}</div>",
     unsafe_allow_html=True,
 )
 menu = st.sidebar.radio("Fluxo e Cadastros", options=MENU_OPCOES, key="menu_nav")
