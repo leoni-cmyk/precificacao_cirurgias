@@ -8,6 +8,8 @@ import io
 import json
 import re
 from datetime import datetime
+from pathlib import Path
+from xml.sax.saxutils import escape
 
 import numpy as np
 import pandas as pd
@@ -42,9 +44,6 @@ COLUNAS_KITS_META = ["kit", "escopo", "auto_incluir", "obs"]
 COLUNAS_KITS_ITENS = ["kit", "codigo", "descricao", "qtde", "valor_unit"]
 
 
-# ======================================================================
-# Formatação pt-BR e utilitários
-# ======================================================================
 def agora_str() -> str:
     return datetime.now().strftime("%d/%m/%Y %H:%M")
 
@@ -94,9 +93,6 @@ def _safe_float(val, default: float = 0.0) -> float:
         return default
 
 
-# ======================================================================
-# Mapeamento e limpeza da base do BI
-# ======================================================================
 CAMPOS_BI = [
     ("atendimento", "Atendimento", True, ["atendimento", "cd_atendimento", "cod_atendimento"]),
     ("dt_atendimento", "DT Atendimento", False, ["dt atendimento", "data atendimento", "dt_atendimento"]),
@@ -141,7 +137,6 @@ def tabela_bi_vazia() -> pd.DataFrame:
 
 
 def normalizar_bi(raw: pd.DataFrame, mapa: dict) -> tuple[pd.DataFrame, dict]:
-    """Limpa rodapés de exportação, ignora dados pessoais e marca anomalias."""
     total_raw = len(raw)
     df = pd.DataFrame()
     for ch, _, _, _ in CAMPOS_BI:
@@ -200,22 +195,12 @@ def normalizar_bi(raw: pd.DataFrame, mapa: dict) -> tuple[pd.DataFrame, dict]:
 
 
 def diagnostico_bi(df: pd.DataFrame) -> dict:
-    """Retorna diagnóstico 100% serializável em JSON da base limpa."""
     if df is None or df.empty:
         return {
-            "n_linhas": 0,
-            "n_atendimentos": 0,
-            "n_produtos": 0,
-            "n_qt_zero": 0,
-            "vl_qt_zero": 0.0,
-            "n_divergencias": 0,
-            "pct_divergencias": 0.0,
-            "vl_total_bi": 0.0,
-            "vl_qt_x_unit": 0.0,
-            "n_setor_vazio": 0,
-            "n_produtos_vu_anomalo": 0,
-            "produtos_vu_anomalo": [],
-            "conflitos_cd_desc": 0,
+            "n_linhas": 0, "n_atendimentos": 0, "n_produtos": 0, "n_qt_zero": 0,
+            "vl_qt_zero": 0.0, "n_divergencias": 0, "pct_divergencias": 0.0,
+            "vl_total_bi": 0.0, "vl_qt_x_unit": 0.0, "n_setor_vazio": 0,
+            "n_produtos_vu_anomalo": 0, "produtos_vu_anomalo": [], "conflitos_cd_desc": 0,
         }
 
     df_qt_zero = df[df["flag_qt_zero"].astype(bool)]
@@ -232,12 +217,9 @@ def diagnostico_bi(df: pd.DataFrame) -> dict:
         var_vu = var_vu[var_vu["razao_max_min"] > 1.5].sort_values("razao_max_min", ascending=False)
         anomalos = [
             {
-                "cd_produto": str(r["cd_produto"]),
-                "produto": str(r["produto"]),
-                "vu_min": float(r["vu_min"]),
-                "vu_max": float(r["vu_max"]),
-                "n_linhas": int(r["n_linhas"]),
-                "razao_max_min": float(r["razao_max_min"]),
+                "cd_produto": str(r["cd_produto"]), "produto": str(r["produto"]),
+                "vu_min": float(r["vu_min"]), "vu_max": float(r["vu_max"]),
+                "n_linhas": int(r["n_linhas"]), "razao_max_min": float(r["razao_max_min"]),
             }
             for _, r in var_vu.iterrows()
         ]
@@ -264,9 +246,6 @@ def diagnostico_bi(df: pd.DataFrame) -> dict:
     }
 
 
-# ======================================================================
-# Estatísticas do BI (Média/Mediana + Custo Unitário Ponderado)
-# ======================================================================
 def calcular_estatisticas_bi(
     df: pd.DataFrame,
     atendimentos_excluidos: list[str] | None = None,
@@ -333,9 +312,6 @@ def calcular_estatisticas_bi(
     return res.reset_index(drop=True)
 
 
-# ======================================================================
-# Revisão Assistencial (isolada por estudo)
-# ======================================================================
 def tabela_ajustes_vazia() -> pd.DataFrame:
     df = pd.DataFrame(columns=COLUNAS_AJUSTES)
     df["qtde_aprovada"] = df["qtde_aprovada"].astype("float64")
@@ -387,7 +363,6 @@ def aplicar_ajustes_assistenciais(df_est: pd.DataFrame, df_ajustes: pd.DataFrame
 
 
 def mesclar_ajustes_editados(df_vis: pd.DataFrame, df_editado: pd.DataFrame, df_ajustes_atual: pd.DataFrame) -> pd.DataFrame:
-    """Atualiza apenas as linhas exibidas no editor, preservando edições anteriores dos demais itens."""
     base = df_ajustes_atual.copy() if df_ajustes_atual is not None and not df_ajustes_atual.empty else tabela_ajustes_vazia()
     agora = agora_str()
 
@@ -396,8 +371,7 @@ def mesclar_ajustes_editados(df_vis: pd.DataFrame, df_editado: pd.DataFrame, df_
         for _, r in base.iterrows():
             chave = (str(r["cd_produto"]), str(r["estoque"]))
             mapa_novos[chave] = {
-                "cd_produto": chave[0],
-                "estoque": chave[1],
+                "cd_produto": chave[0], "estoque": chave[1],
                 "categoria": str(r.get("categoria", "A Classificar") or "A Classificar"),
                 "qtde_aprovada": _safe_float(r.get("qtde_aprovada"), 0.0),
                 "vl_unit_override": np.nan if pd.isna(r.get("vl_unit_override")) else float(r["vl_unit_override"]),
@@ -425,13 +399,8 @@ def mesclar_ajustes_editados(df_vis: pd.DataFrame, df_editado: pd.DataFrame, df_
 
         if mudou_do_bi:
             mapa_novos[chave] = {
-                "cd_produto": chave[0],
-                "estoque": chave[1],
-                "categoria": cat,
-                "qtde_aprovada": qt,
-                "vl_unit_override": vl_ov,
-                "justificativa": just,
-                "revisado_em": agora,
+                "cd_produto": chave[0], "estoque": chave[1], "categoria": cat,
+                "qtde_aprovada": qt, "vl_unit_override": vl_ov, "justificativa": just, "revisado_em": agora,
             }
         else:
             mapa_novos.pop(chave, None)
@@ -445,18 +414,15 @@ def mesclar_ajustes_editados(df_vis: pd.DataFrame, df_editado: pd.DataFrame, df_
     return out.reset_index(drop=True)
 
 
-# ======================================================================
-# Cadastros Base Globais: Diárias, Salas e Kits Padrão (100% neutros)
-# ======================================================================
 def parametros_iniciais() -> dict:
     return {
         "diarias": pd.DataFrame([
-            {"tipo": "Apartamento", "valor_diaria": 1416.24, "obs": "Valor inicial editável — ajuste conforme custo da unidade"},
-            {"tipo": "CTI", "valor_diaria": 2342.92, "obs": "Valor inicial editável — ajuste conforme custo da unidade"},
+            {"tipo": "Apartamento", "valor_diaria": 1416.24, "obs": "Valor inicial editável"},
+            {"tipo": "CTI", "valor_diaria": 2342.92, "obs": "Valor inicial editável"},
             {"tipo": "Enfermaria", "valor_diaria": 0.00, "obs": "Preencher conforme custo da unidade"},
         ]),
         "salas": pd.DataFrame([
-            {"sala": "Hemodinâmica", "valor_minuto": 14.11, "obs": "Valor inicial editável — ajuste conforme custo da unidade"},
+            {"sala": "Hemodinâmica", "valor_minuto": 14.11, "obs": "Valor inicial editável"},
             {"sala": "Centro Cirúrgico Geral", "valor_minuto": 0.00, "obs": "Preencher conforme custo da unidade"},
         ]),
     }
@@ -492,19 +458,11 @@ def normalizar_parametros(params: dict | None) -> dict:
 
 def kits_iniciais() -> dict:
     meta = pd.DataFrame([
-        {
-            "kit": "Kit Uso Coletivo Padrão",
-            "escopo": ESCOPO_TODOS,
-            "auto_incluir": True,
-            "obs": "Itens descartáveis básicos de uso coletivo — edite ou substitua conforme padrão da unidade",
-        },
+        {"kit": "Kit Uso Coletivo Padrão", "escopo": ESCOPO_TODOS, "auto_incluir": True, "obs": "Itens descartáveis básicos"},
     ])
     itens = pd.DataFrame([
         {"kit": "Kit Uso Coletivo Padrão", "codigo": "", "descricao": "LUVA DE PROCEDIMENTO LATEX MEDIA", "qtde": 10.0, "valor_unit": 0.21},
         {"kit": "Kit Uso Coletivo Padrão", "codigo": "", "descricao": "MASCARA CIRURGICA DESCARTAVEL COM ELASTICO", "qtde": 10.0, "valor_unit": 0.09},
-        {"kit": "Kit Uso Coletivo Padrão", "codigo": "", "descricao": "TOUCA BRANCA DESCARTAVEL", "qtde": 6.0, "valor_unit": 0.05},
-        {"kit": "Kit Uso Coletivo Padrão", "codigo": "", "descricao": "SAPATILHA CIRURGICA DESCARTAVEL", "qtde": 6.0, "valor_unit": 0.11},
-        {"kit": "Kit Uso Coletivo Padrão", "codigo": "", "descricao": "ESPARADRAPO COMUM 10 X 4,5", "qtde": 0.6, "valor_unit": 7.40},
     ])
     return {"meta": meta, "itens": itens}
 
@@ -536,7 +494,6 @@ def normalizar_kits(kits: dict | None) -> dict:
     itens["qtde"] = pd.to_numeric(itens["qtde"], errors="coerce").fillna(0.0).astype("float64")
     itens["valor_unit"] = pd.to_numeric(itens["valor_unit"], errors="coerce").fillna(0.0).astype("float64")
     itens = itens[COLUNAS_KITS_ITENS].reset_index(drop=True)
-
     return {"meta": meta, "itens": itens}
 
 
@@ -554,12 +511,10 @@ def total_kit_global(kits: dict, nome_kit: str) -> float:
 
 
 def clonar_kits_para_estudo(kits: dict, nomes_selecionados: list[str], multiplicadores: dict | None = None) -> list[dict]:
-    """Cria cópia congelada (snapshot) dos kits selecionados para isolar o estudo de mudanças futuras."""
     multiplicadores = multiplicadores or {}
     meta_df = kits["meta"]
     itens_df = kits["itens"]
     snapshots = []
-
     for nome in nomes_selecionados:
         row_m = meta_df[meta_df["kit"] == nome]
         if row_m.empty:
@@ -569,19 +524,12 @@ def clonar_kits_para_estudo(kits: dict, nomes_selecionados: list[str], multiplic
         sub_it = itens_df[itens_df["kit"] == nome]
         itens_list = [
             {
-                "codigo": str(r["codigo"]),
-                "descricao": str(r["descricao"]),
-                "qtde": float(r["qtde"]),
-                "valor_unit": float(r["valor_unit"]),
+                "codigo": str(r["codigo"]), "descricao": str(r["descricao"]),
+                "qtde": float(r["qtde"]), "valor_unit": float(r["valor_unit"]),
             }
             for _, r in sub_it.iterrows()
         ]
-        snapshots.append({
-            "kit": str(nome),
-            "escopo": escopo,
-            "multiplicador": mult,
-            "itens": itens_list,
-        })
+        snapshots.append({"kit": str(nome), "escopo": escopo, "multiplicador": mult, "itens": itens_list})
     return snapshots
 
 
@@ -604,22 +552,15 @@ def dataframe_itens_kits_estudo(kits_vinculados: list[dict] | None) -> pd.DataFr
             q = _safe_float(it.get("qtde"), 0.0)
             vu = _safe_float(it.get("valor_unit"), 0.0)
             linhas.append({
-                "kit": str(k.get("kit", "")),
-                "escopo": str(k.get("escopo", ESCOPO_TODOS)),
-                "multiplicador": mult,
-                "codigo": str(it.get("codigo", "")),
-                "descricao": str(it.get("descricao", "")),
-                "qtde": q,
-                "valor_unit": vu,
+                "kit": str(k.get("kit", "")), "escopo": str(k.get("escopo", ESCOPO_TODOS)),
+                "multiplicador": mult, "codigo": str(it.get("codigo", "")),
+                "descricao": str(it.get("descricao", "")), "qtde": q, "valor_unit": vu,
                 "subtotal": mult * q * vu,
             })
     cols = ["kit", "escopo", "multiplicador", "codigo", "descricao", "qtde", "valor_unit", "subtotal"]
     return pd.DataFrame(linhas, columns=cols)
 
 
-# ======================================================================
-# Gestão de Estudos, Snapshots e Versionamento
-# ======================================================================
 def proximo_id(historico: list[dict]) -> str:
     maior = 0
     for est in historico or []:
@@ -633,11 +574,7 @@ def _montar_diarias_snapshot(parametros: dict) -> list[dict]:
     diarias = []
     df_d = parametros.get("diarias", pd.DataFrame())
     for _, r in df_d.iterrows():
-        diarias.append({
-            "tipo": str(r["tipo"]),
-            "qtde": 0.0,
-            "valor_diaria": float(r["valor_diaria"]),
-        })
+        diarias.append({"tipo": str(r["tipo"]), "qtde": 0.0, "valor_diaria": float(r["valor_diaria"])})
     return diarias
 
 
@@ -646,20 +583,13 @@ def _buscar_valor_minuto(parametros: dict, sala: str) -> float:
     if df_s.empty:
         return 0.0
     match = df_s[df_s["sala"] == sala]
-    if not match.empty:
-        return float(match["valor_minuto"].iloc[0])
-    return 0.0
+    return float(match["valor_minuto"].iloc[0]) if not match.empty else 0.0
 
 
 def criar_estudo(
-    cadastro: dict,
-    parametros: dict,
-    kits: dict,
-    nomes_kits: list[str],
-    multiplicadores: dict | None = None,
-    df_bi_limpo: pd.DataFrame | None = None,
-    arquivo_bi_nome: str | None = None,
-    meta_importacao: dict | None = None,
+    cadastro: dict, parametros: dict, kits: dict, nomes_kits: list[str],
+    multiplicadores: dict | None = None, df_bi_limpo: pd.DataFrame | None = None,
+    arquivo_bi_nome: str | None = None, meta_importacao: dict | None = None,
     historico: list[dict] | None = None,
 ) -> dict:
     df_bi = df_bi_limpo.copy() if df_bi_limpo is not None and not df_bi_limpo.empty else tabela_bi_vazia()
@@ -721,15 +651,8 @@ def indice_no_historico(historico: list[dict], estudo_id: str, versao: int) -> i
 
 
 def salvar_no_historico(
-    estudo: dict,
-    historico: list[dict],
-    novo_status: str | None = None,
-    congelar: bool = False,
+    estudo: dict, historico: list[dict], novo_status: str | None = None, congelar: bool = False,
 ) -> tuple[dict, list[dict]]:
-    """
-    Salva snapshot do estudo no histórico. Versões 'Finalizado' são imutáveis:
-    tentar sobrescrevê-las gera ValueError para forçar criação de nova versão (v+1).
-    """
     hist = list(historico)
     est = copy.deepcopy(estudo)
     idx = indice_no_historico(hist, est["id"], est["versao"])
@@ -757,11 +680,8 @@ def salvar_no_historico(
 
 
 def duplicar_como_nova_versao(
-    estudo_origem: dict,
-    historico: list[dict],
-    atualizar_parametros: bool = False,
-    parametros_atuais: dict | None = None,
-    kits_atuais: dict | None = None,
+    estudo_origem: dict, historico: list[dict], atualizar_parametros: bool = False,
+    parametros_atuais: dict | None = None, kits_atuais: dict | None = None,
 ) -> dict:
     est_id = estudo_origem["id"]
     versoes = [int(h.get("versao", 1)) for h in historico if h.get("id") == est_id]
@@ -781,21 +701,16 @@ def duplicar_como_nova_versao(
         novo["simulacao"]["sala_nome"] = sala
         novo["simulacao"]["valor_minuto_aplicado"] = _buscar_valor_minuto(parametros_atuais, sala)
         qt_antigas = {d["tipo"]: _safe_float(d.get("qtde"), 0.0) for d in novo["simulacao"].get("diarias_selecionadas", [])}
-        novas_diarias = []
-        for _, r in parametros_atuais["diarias"].iterrows():
-            tipo = str(r["tipo"])
-            novas_diarias.append({
-                "tipo": tipo,
-                "qtde": qt_antigas.get(tipo, 0.0),
-                "valor_diaria": float(r["valor_diaria"]),
-            })
+        novas_diarias = [
+            {"tipo": str(r["tipo"]), "qtde": qt_antigas.get(str(r["tipo"]), 0.0), "valor_diaria": float(r["valor_diaria"])}
+            for _, r in parametros_atuais["diarias"].iterrows()
+        ]
         novo["simulacao"]["diarias_selecionadas"] = novas_diarias
 
     if atualizar_parametros and kits_atuais is not None:
         nomes = [k["kit"] for k in novo.get("kits_vinculados", [])]
         mults = {k["kit"]: _safe_float(k.get("multiplicador"), 1.0) for k in novo.get("kits_vinculados", [])}
         novo["kits_vinculados"] = clonar_kits_para_estudo(kits_atuais, nomes, mults)
-
     return novo
 
 
@@ -809,10 +724,7 @@ def duplicar_como_novo_procedimento(estudo_origem: dict, historico: list[dict], 
     novo["criado_em"] = agora
     novo["atualizado_em"] = agora
     novo["simulacao"]["resumo_congelado"] = None
-    if novo_nome and novo_nome.strip():
-        novo["cadastro"]["procedimento"] = novo_nome.strip()
-    else:
-        novo["cadastro"]["procedimento"] = f"{estudo_origem['cadastro'].get('procedimento', 'Procedimento')} (Cópia)"
+    novo["cadastro"]["procedimento"] = novo_nome.strip() if (novo_nome and novo_nome.strip()) else f"{estudo_origem['cadastro'].get('procedimento', 'Procedimento')} (Cópia)"
     return novo
 
 
@@ -820,29 +732,13 @@ def excluir_estudo(historico: list[dict], estudo_id: str, versao: int) -> list[d
     return [h for h in historico if not (h.get("id") == estudo_id and int(h.get("versao", 1)) == int(versao))]
 
 
-# ======================================================================
-# Motor Financeiro de Precificação
-# ======================================================================
 def calcular_resumo_pacote(
-    total_diarias: float,
-    total_tempo_sala: float,
-    total_taxas: float,
-    total_materiais: float,
-    total_medicamentos: float,
-    total_opme: float,
-    total_kits: float,
-    total_exames: float,
-    total_a_classificar: float,
-    margem_pct: float,
-    impostos_pct: float = 0.0,
-    glosa_pct: float = 0.0,
+    total_diarias: float, total_tempo_sala: float, total_taxas: float,
+    total_materiais: float, total_medicamentos: float, total_opme: float,
+    total_kits: float, total_exames: float, total_a_classificar: float,
+    margem_pct: float, impostos_pct: float = 0.0, glosa_pct: float = 0.0,
     honorarios_repassados: float = 0.0,
 ) -> dict:
-    """
-    Fórmula de margem bruta sobre preço de venda:
-        Preço Pacote = Custo Total / (1 - Margem - Impostos - Glosa)
-    Honorários repassados (quando externos ao pacote) somam ao preço final.
-    """
     componentes = {
         "Diárias": float(total_diarias),
         "Tempo Cirúrgico": float(total_tempo_sala),
@@ -909,29 +805,24 @@ def montar_resumo_estudo(estudo: dict, ignorar_congelado: bool = False) -> dict:
             pd.to_numeric(df_extras["qtde"], errors="coerce").fillna(0.0)
             * pd.to_numeric(df_extras["valor_unit"], errors="coerce").fillna(0.0)
         )
+        if "incluir_no_pacote" in df_extras.columns:
+            df_extras = df_extras[df_extras["incluir_no_pacote"].fillna(True).astype(bool)]
 
     def soma_cat(cat: str) -> float:
         s_bi = float(df_itens_bi.loc[df_itens_bi["categoria"] == cat, "custo_aprovado"].sum()) if not df_itens_bi.empty else 0.0
         s_ex = float(df_extras.loc[df_extras["categoria"] == cat, "total"].sum()) if not df_extras.empty else 0.0
         return s_bi + s_ex
 
-    tot_diarias = float(
-        sum(_safe_float(d.get("qtde"), 0.0) * _safe_float(d.get("valor_diaria"), 0.0) for d in sim.get("diarias_selecionadas", []))
-    )
+    tot_diarias = float(sum(_safe_float(d.get("qtde"), 0.0) * _safe_float(d.get("valor_diaria"), 0.0) for d in sim.get("diarias_selecionadas", [])))
     tot_tempo = _safe_float(sim.get("tempo_min"), 0.0) * _safe_float(sim.get("valor_minuto_aplicado"), 0.0)
     tot_taxas = _somar_lista_itens(sim.get("taxas_itens"))
     tot_exames = _somar_lista_itens(sim.get("exames_itens"))
     tot_kits = total_kits_snapshot(estudo.get("kits_vinculados", []))
 
     return calcular_resumo_pacote(
-        total_diarias=tot_diarias,
-        total_tempo_sala=tot_tempo,
-        total_taxas=tot_taxas,
-        total_materiais=soma_cat("Material"),
-        total_medicamentos=soma_cat("Medicamento"),
-        total_opme=soma_cat("OPME"),
-        total_kits=tot_kits,
-        total_exames=tot_exames,
+        total_diarias=tot_diarias, total_tempo_sala=tot_tempo, total_taxas=tot_taxas,
+        total_materiais=soma_cat("Material"), total_medicamentos=soma_cat("Medicamento"),
+        total_opme=soma_cat("OPME"), total_kits=tot_kits, total_exames=tot_exames,
         total_a_classificar=soma_cat("A Classificar") + soma_cat("Outro"),
         margem_pct=_safe_float(sim.get("margem_pct"), 0.50),
         impostos_pct=_safe_float(sim.get("impostos_pct"), 0.0),
@@ -940,9 +831,6 @@ def montar_resumo_estudo(estudo: dict, ignorar_congelado: bool = False) -> dict:
     )
 
 
-# ======================================================================
-# Backup e Restauração em JSON (100% sem perda)
-# ======================================================================
 def _df_para_json_records(df: pd.DataFrame | None) -> list[dict]:
     if df is None or df.empty:
         return []
@@ -1013,7 +901,9 @@ def _records_para_df_extras(records: list[dict] | None) -> pd.DataFrame:
         df[c] = df[c].fillna("").astype(str)
     df["qtde"] = pd.to_numeric(df["qtde"], errors="coerce").fillna(0.0).astype("float64")
     df["valor_unit"] = pd.to_numeric(df["valor_unit"], errors="coerce").fillna(0.0).astype("float64")
-    return df[COLUNAS_EXTRAS].reset_index(drop=True)
+    if "incluir_no_pacote" in df.columns:
+        df["incluir_no_pacote"] = df["incluir_no_pacote"].fillna(True).astype(bool)
+    return df.reset_index(drop=True)
 
 
 def _serializar_estudo(est: dict | None) -> dict | None:
@@ -1060,17 +950,9 @@ def exportar_backup_json(parametros: dict, kits: dict, historico: list[dict], es
 
 
 def importar_backup_json(
-    conteudo: bytes,
-    modo: str,
-    parametros_atuais: dict,
-    kits_atuais: dict,
-    historico_atual: list[dict],
-    estudo_ativo_atual: dict | None,
+    conteudo: bytes, modo: str, parametros_atuais: dict, kits_atuais: dict,
+    historico_atual: list[dict], estudo_ativo_atual: dict | None,
 ) -> tuple[dict, dict, list[dict], dict | None, dict]:
-    """
-    Restaura backup JSON.
-    modo='substituir' troca toda a base; modo='mesclar' preserva registros existentes.
-    """
     try:
         payload = json.loads(conteudo.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as err:
@@ -1087,15 +969,11 @@ def importar_backup_json(
 
     if modo == "substituir":
         stats = {
-            "diarias": len(params_imp["diarias"]),
-            "salas": len(params_imp["salas"]),
-            "kits": len(kits_imp["meta"]),
-            "historico_total": len(hist_imp),
-            "historico_novos": len(hist_imp),
+            "diarias": len(params_imp["diarias"]), "salas": len(params_imp["salas"]),
+            "kits": len(kits_imp["meta"]), "historico_total": len(hist_imp), "historico_novos": len(hist_imp),
         }
         return params_imp, kits_imp, hist_imp, ativo_imp, stats
 
-    # Mesclar sem sobrescrever registros já existentes
     d_comb = pd.concat([parametros_atuais["diarias"], params_imp["diarias"]], ignore_index=True).drop_duplicates(subset=["tipo"], keep="first")
     s_comb = pd.concat([parametros_atuais["salas"], params_imp["salas"]], ignore_index=True).drop_duplicates(subset=["sala"], keep="first")
     params_out = {"diarias": d_comb.reset_index(drop=True), "salas": s_comb.reset_index(drop=True)}
@@ -1120,18 +998,12 @@ def importar_backup_json(
 
     ativo_out = estudo_ativo_atual if estudo_ativo_atual is not None else ativo_imp
     stats = {
-        "diarias": len(params_out["diarias"]),
-        "salas": len(params_out["salas"]),
-        "kits": len(kits_out["meta"]),
-        "historico_total": len(hist_out),
-        "historico_novos": novos_hist,
+        "diarias": len(params_out["diarias"]), "salas": len(params_out["salas"]),
+        "kits": len(kits_out["meta"]), "historico_total": len(hist_out), "historico_novos": novos_hist,
     }
     return params_out, kits_out, hist_out, ativo_out, stats
 
 
-# ======================================================================
-# Exportação da Memória de Cálculo (.xlsx)
-# ======================================================================
 def gerar_excel_orcamento(estudo: dict, resumo: dict | None = None) -> bytes:
     res = resumo or montar_resumo_estudo(estudo)
     cad = estudo.get("cadastro", {})
@@ -1140,41 +1012,18 @@ def gerar_excel_orcamento(estudo: dict, resumo: dict | None = None) -> bytes:
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         df_cad = pd.DataFrame([{
-            "ID": estudo.get("id"),
-            "Versão": f"v{estudo.get('versao', 1)}",
-            "Status": estudo.get("status"),
-            "Origem": estudo.get("origem_id") or "—",
-            "Criado em": estudo.get("criado_em"),
-            "Atualizado em": estudo.get("atualizado_em"),
-            "Procedimento": cad.get("procedimento"),
-            "Código TUSS/SIGTAP": cad.get("codigo_tuss_sigtap"),
-            "Especialidade": cad.get("especialidade"),
-            "Sala": cad.get("sala"),
-            "Porte Anestésico": cad.get("porte_anestesico"),
-            "Modalidade": cad.get("modalidade"),
-            "Convênio / Referência": cad.get("convenio_ref"),
-            "Responsável": cad.get("responsavel"),
-            "Data Referência": cad.get("data_referencia"),
-            "Observações": cad.get("observacoes"),
-            "Arquivo BI": estudo.get("arquivo_bi_nome") or "Sem arquivo BI",
+            "ID": estudo.get("id"), "Versão": f"v{estudo.get('versao', 1)}", "Status": estudo.get("status"),
+            "Procedimento": cad.get("procedimento"), "Sala": cad.get("sala"), "Modalidade": cad.get("modalidade"),
         }])
         df_cad.to_excel(writer, sheet_name="Cadastro", index=False)
 
         linhas_res = [
-            {
-                "Componente": k,
-                "Valor (R$)": v,
-                "% do Custo": (v / res["custo_total"] * 100.0) if res["custo_total"] else 0.0,
-            }
+            {"Componente": k, "Valor (R$)": v, "% do Custo": (v / res["custo_total"] * 100.0) if res["custo_total"] else 0.0}
             for k, v in res["componentes"].items()
         ]
         linhas_res.extend([
             {"Componente": "CUSTO TOTAL", "Valor (R$)": res["custo_total"], "% do Custo": 100.0 if res["custo_total"] else 0.0},
-            {"Componente": f"Impostos ({res['impostos_pct']*100:.1f}%)", "Valor (R$)": res["impostos_rs"], "% do Custo": None},
-            {"Componente": f"Provisão de Glosa ({res['glosa_pct']*100:.1f}%)", "Valor (R$)": res["glosa_rs"], "% do Custo": None},
-            {"Componente": f"Lucro Esperado (Margem {res['margem_pct']*100:.1f}%)", "Valor (R$)": res["lucro_esperado"], "% do Custo": None},
             {"Componente": "PREÇO SUGERIDO (PACOTE)", "Valor (R$)": res["preco_pacote"], "% do Custo": None},
-            {"Componente": "Honorários Repassados (fora margem)", "Valor (R$)": res["honorarios_repassados"], "% do Custo": None},
             {"Componente": "PREÇO FINAL", "Valor (R$)": res["preco_final"], "% do Custo": None},
         ])
         pd.DataFrame(linhas_res).to_excel(writer, sheet_name="Resumo_Financeiro", index=False)
@@ -1191,33 +1040,18 @@ def gerar_excel_orcamento(estudo: dict, resumo: dict | None = None) -> bytes:
         if not df_kits_snap.empty:
             df_kits_snap.to_excel(writer, sheet_name="Kits_Snapshot", index=False)
 
-        linhas_par = [
-            {
-                "Grupo": "Tempo Cirúrgico",
-                "Descrição": f"Sala: {sim.get('sala_nome', '')}",
-                "Qtde": _safe_float(sim.get("tempo_min"), 0.0),
-                "Valor Unit. (R$)": _safe_float(sim.get("valor_minuto_aplicado"), 0.0),
-                "Subtotal (R$)": _safe_float(sim.get("tempo_min"), 0.0) * _safe_float(sim.get("valor_minuto_aplicado"), 0.0),
-            }
-        ]
-        for d in sim.get("diarias_selecionadas", []):
-            q = _safe_float(d.get("qtde"), 0.0)
-            vu = _safe_float(d.get("valor_diaria"), 0.0)
-            linhas_par.append({"Grupo": "Diária", "Descrição": d.get("tipo", ""), "Qtde": q, "Valor Unit. (R$)": vu, "Subtotal (R$)": q * vu})
-        for tx in sim.get("taxas_itens", []):
-            q = _safe_float(tx.get("qtde"), 0.0)
-            vu = _safe_float(tx.get("valor_unit"), 0.0)
-            linhas_par.append({"Grupo": "Taxa / Equipamento", "Descrição": tx.get("descricao", ""), "Qtde": q, "Valor Unit. (R$)": vu, "Subtotal (R$)": q * vu})
-        for ex in sim.get("exames_itens", []):
-            q = _safe_float(ex.get("qtde"), 0.0)
-            vu = _safe_float(ex.get("valor_unit"), 0.0)
-            linhas_par.append({"Grupo": "Exame / SADT", "Descrição": ex.get("descricao", ""), "Qtde": q, "Valor Unit. (R$)": vu, "Subtotal (R$)": q * vu})
+        linhas_par = [{
+            "Grupo": "Tempo Cirúrgico",
+            "Descrição": f"Sala: {sim.get('sala_nome', '')}",
+            "Qtde": _safe_float(sim.get("tempo_min"), 0.0),
+            "Valor Unit. (R$)": _safe_float(sim.get("valor_minuto_aplicado"), 0.0),
+            "Subtotal (R$)": _safe_float(sim.get("tempo_min"), 0.0) * _safe_float(sim.get("valor_minuto_aplicado"), 0.0),
+        }]
         pd.DataFrame(linhas_par).to_excel(writer, sheet_name="Diarias_Taxas_Exames", index=False)
 
     return buf.getvalue()
-# ======================================================================
-# Exportação do Relatório de Fechamento (.pdf) via ReportLab
-# ======================================================================
+
+
 def _nome_arquivo_pdf(estudo: dict) -> str:
     cad = estudo.get("cadastro", {})
     cod = re.sub(r"[^A-Za-z0-9_-]", "", str(estudo.get("id", "PREC")))
@@ -1228,8 +1062,6 @@ def _nome_arquivo_pdf(estudo: dict) -> str:
 
 
 def gerar_pdf_fechamento(estudo: dict, resumo: dict | None = None) -> tuple[bytes, str]:
-    from pathlib import Path
-    from xml.sax.saxutils import escape
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -1283,12 +1115,7 @@ def gerar_pdf_fechamento(estudo: dict, resumo: dict | None = None) -> tuple[byte
     buf = io.BytesIO()
     largura = A4[0] - 30 * mm
     doc = SimpleDocTemplate(
-        buf,
-        pagesize=A4,
-        leftMargin=15 * mm,
-        rightMargin=15 * mm,
-        topMargin=14 * mm,
-        bottomMargin=18 * mm,
+        buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm, bottomMargin=18 * mm,
     )
     styles = getSampleStyleSheet()
     s_h = ParagraphStyle("h", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=13.5, textColor=colors.white, leading=16)
