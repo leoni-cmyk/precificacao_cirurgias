@@ -75,6 +75,21 @@ def _limpar_txt(s: str) -> str:
     return re.sub(r"\s+", " ", s)
 
 
+def normalizar_categoria_item(val: str | None) -> str:
+    txt = _limpar_txt(val or "")
+    mapa = {
+        "material": "Material",
+        "materiais": "Material",
+        "medicamento": "Medicamento",
+        "medicamentos": "Medicamento",
+        "opme": "OPME",
+        "outro": "Outro",
+        "outros": "Outro",
+        "a classificar": "A Classificar",
+    }
+    return mapa.get(txt, "A Classificar")
+
+
 def _limpar_codigo(val) -> str:
     if pd.isna(val):
         return ""
@@ -164,12 +179,10 @@ def normalizar_bi(raw: pd.DataFrame, mapa: dict) -> tuple[pd.DataFrame, dict]:
     df["setor_destino"] = sd.replace("", "Não informado no BI")
 
     df["especialidade"] = df["especialidade"].fillna("Não informado").astype(str).str.strip()
-    df["categoria_bi"] = (
-        df["categoria"].fillna("A Classificar").astype(str).str.strip()
-        if mapa.get("categoria")
-        else "A Classificar"
-    )
-    df.loc[df["categoria_bi"] == "", "categoria_bi"] = "A Classificar"
+    if mapa.get("categoria"):
+        df["categoria_bi"] = df["categoria"].apply(normalizar_categoria_item)
+    else:
+        df["categoria_bi"] = "A Classificar"
     df.drop(columns=["categoria"], inplace=True)
 
     df["dt_movimentacao"] = df["dt_movimentacao"].fillna("Sem competência").astype(str).str.strip()
@@ -276,7 +289,7 @@ def calcular_estatisticas_bi(
     )
 
     vu_simples = base.groupby("cd_produto")["vl_unitario"].mean().rename("vl_unit_simples_bi")
-    cat_bi = base.groupby("cd_produto")["categoria_bi"].first().rename("categoria_bi")
+    cat_bi = base.groupby("cd_produto")["categoria_bi"].first().apply(normalizar_categoria_item).rename("categoria_bi")
 
     chaves = base[["cd_produto", "produto", "estoque"]].drop_duplicates().sort_values(["produto", "estoque"])
     base["atendimento"] = base["atendimento"].astype(str)
@@ -320,9 +333,10 @@ def tabela_ajustes_vazia() -> pd.DataFrame:
 
 
 def tabela_extras_vazia() -> pd.DataFrame:
-    df = pd.DataFrame(columns=COLUNAS_EXTRAS)
+    df = pd.DataFrame(columns=COLUNAS_EXTRAS + ["incluir_no_pacote"])
     df["qtde"] = df["qtde"].astype("float64")
     df["valor_unit"] = df["valor_unit"].astype("float64")
+    df["incluir_no_pacote"] = df["incluir_no_pacote"].astype(bool)
     return df
 
 
@@ -339,8 +353,7 @@ def aplicar_ajustes_assistenciais(df_est: pd.DataFrame, df_ajustes: pd.DataFrame
         aj = tabela_ajustes_vazia()
 
     df = df_est.merge(aj[COLUNAS_AJUSTES], on=["cd_produto", "estoque"], how="left")
-    df["categoria"] = df["categoria"].fillna(df["categoria_bi"]).fillna("A Classificar").astype(str)
-    df.loc[~df["categoria"].isin(CATEGORIAS_ITEM), "categoria"] = "A Classificar"
+    df["categoria"] = df["categoria"].fillna(df["categoria_bi"]).apply(normalizar_categoria_item)
 
     df["qtde_aprovada"] = pd.to_numeric(df["qtde_aprovada"], errors="coerce").fillna(df["media_bi"]).astype("float64")
     df["vl_unit_override"] = pd.to_numeric(df["vl_unit_override"], errors="coerce").astype("float64")
@@ -372,7 +385,7 @@ def mesclar_ajustes_editados(df_vis: pd.DataFrame, df_editado: pd.DataFrame, df_
             chave = (str(r["cd_produto"]), str(r["estoque"]))
             mapa_novos[chave] = {
                 "cd_produto": chave[0], "estoque": chave[1],
-                "categoria": str(r.get("categoria", "A Classificar") or "A Classificar"),
+                "categoria": normalizar_categoria_item(r.get("categoria", "A Classificar")),
                 "qtde_aprovada": _safe_float(r.get("qtde_aprovada"), 0.0),
                 "vl_unit_override": np.nan if pd.isna(r.get("vl_unit_override")) else float(r["vl_unit_override"]),
                 "justificativa": str(r.get("justificativa", "") or "").strip(),
@@ -384,7 +397,7 @@ def mesclar_ajustes_editados(df_vis: pd.DataFrame, df_editado: pd.DataFrame, df_
     for _, r in df_editado.iterrows():
         chave = (str(r["cd_produto"]), str(r["estoque"]))
         orig = vis_lookup.get(chave)
-        cat = str(r.get("categoria", "A Classificar") or "A Classificar")
+        cat = normalizar_categoria_item(r.get("categoria", "A Classificar"))
         qt = _safe_float(r.get("qtde_aprovada"), 0.0)
         vl_ov_raw = r.get("vl_unit_override")
         vl_ov = np.nan if (vl_ov_raw is None or pd.isna(vl_ov_raw)) else float(vl_ov_raw)
@@ -394,7 +407,7 @@ def mesclar_ajustes_editados(df_vis: pd.DataFrame, df_editado: pd.DataFrame, df_
         if orig is not None:
             mudou_qt = abs(qt - _safe_float(orig["media_bi"], 0.0)) > 1e-4
             mudou_vl = not np.isnan(vl_ov) and abs(vl_ov - _safe_float(orig["vl_unit_ponderado"], 0.0)) > 1e-4
-            mudou_cat = cat != str(orig.get("categoria_bi", "A Classificar"))
+            mudou_cat = cat != normalizar_categoria_item(orig.get("categoria_bi", "A Classificar"))
             mudou_do_bi = mudou_qt or mudou_vl or mudou_cat or bool(just)
 
         if mudou_do_bi:
@@ -882,7 +895,7 @@ def _records_para_df_ajustes(records: list[dict] | None) -> pd.DataFrame:
             df[c] = np.nan if c in ("qtde_aprovada", "vl_unit_override") else ""
     df["cd_produto"] = df["cd_produto"].fillna("").astype(str)
     df["estoque"] = df["estoque"].fillna("").astype(str)
-    df["categoria"] = df["categoria"].fillna("A Classificar").astype(str)
+    df["categoria"] = df["categoria"].fillna("A Classificar").apply(normalizar_categoria_item)
     df["qtde_aprovada"] = pd.to_numeric(df["qtde_aprovada"], errors="coerce").fillna(0.0).astype("float64")
     df["vl_unit_override"] = pd.to_numeric(df["vl_unit_override"], errors="coerce").astype("float64")
     df["justificativa"] = df["justificativa"].fillna("").astype(str)
@@ -901,7 +914,9 @@ def _records_para_df_extras(records: list[dict] | None) -> pd.DataFrame:
         df[c] = df[c].fillna("").astype(str)
     df["qtde"] = pd.to_numeric(df["qtde"], errors="coerce").fillna(0.0).astype("float64")
     df["valor_unit"] = pd.to_numeric(df["valor_unit"], errors="coerce").fillna(0.0).astype("float64")
-    if "incluir_no_pacote" in df.columns:
+    if "incluir_no_pacote" not in df.columns:
+        df["incluir_no_pacote"] = True
+    else:
         df["incluir_no_pacote"] = df["incluir_no_pacote"].fillna(True).astype(bool)
     return df.reset_index(drop=True)
 
@@ -1012,8 +1027,22 @@ def gerar_excel_orcamento(estudo: dict, resumo: dict | None = None) -> bytes:
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         df_cad = pd.DataFrame([{
-            "ID": estudo.get("id"), "Versão": f"v{estudo.get('versao', 1)}", "Status": estudo.get("status"),
-            "Procedimento": cad.get("procedimento"), "Sala": cad.get("sala"), "Modalidade": cad.get("modalidade"),
+            "ID": estudo.get("id"),
+            "Versão": f"v{estudo.get('versao', 1)}",
+            "Origem": estudo.get("origem_id") or "",
+            "Status": estudo.get("status"),
+            "Procedimento": cad.get("procedimento"),
+            "TUSS / SIGTAP": cad.get("codigo_tuss_sigtap"),
+            "Especialidade": cad.get("especialidade"),
+            "Sala": cad.get("sala"),
+            "Porte Anestésico": cad.get("porte_anestesico"),
+            "Modalidade": cad.get("modalidade"),
+            "Convênio / Ref.": cad.get("convenio_ref"),
+            "Responsável": cad.get("responsavel"),
+            "Data Referência": cad.get("data_referencia"),
+            "Criado em": estudo.get("criado_em"),
+            "Atualizado em": estudo.get("atualizado_em"),
+            "Observações": cad.get("observacoes"),
         }])
         df_cad.to_excel(writer, sheet_name="Cadastro", index=False)
 
@@ -1023,7 +1052,13 @@ def gerar_excel_orcamento(estudo: dict, resumo: dict | None = None) -> bytes:
         ]
         linhas_res.extend([
             {"Componente": "CUSTO TOTAL", "Valor (R$)": res["custo_total"], "% do Custo": 100.0 if res["custo_total"] else 0.0},
+            {"Componente": "MARGEM (%)", "Valor (R$)": res["margem_pct"] * 100.0, "% do Custo": None},
+            {"Componente": "MARKUP (%)", "Valor (R$)": res["markup_pct"], "% do Custo": None},
             {"Componente": "PREÇO SUGERIDO (PACOTE)", "Valor (R$)": res["preco_pacote"], "% do Custo": None},
+            {"Componente": "IMPOSTOS (R$)", "Valor (R$)": res["impostos_rs"], "% do Custo": None},
+            {"Componente": "GLOSA PROVISIONADA (R$)", "Valor (R$)": res["glosa_rs"], "% do Custo": None},
+            {"Componente": "LUCRO ESPERADO (R$)", "Valor (R$)": res["lucro_esperado"], "% do Custo": None},
+            {"Componente": "HONORÁRIOS REPASSADOS (R$)", "Valor (R$)": res["honorarios_repassados"], "% do Custo": None},
             {"Componente": "PREÇO FINAL", "Valor (R$)": res["preco_final"], "% do Custo": None},
         ])
         pd.DataFrame(linhas_res).to_excel(writer, sheet_name="Resumo_Financeiro", index=False)
@@ -1032,8 +1067,14 @@ def gerar_excel_orcamento(estudo: dict, resumo: dict | None = None) -> bytes:
         if not df_itens_bi.empty:
             df_itens_bi.to_excel(writer, sheet_name="Itens_BI_e_Ajustes", index=False)
 
-        df_extras = estudo.get("df_extras", tabela_extras_vazia())
+        df_extras = estudo.get("df_extras", tabela_extras_vazia()).copy()
         if not df_extras.empty:
+            if "incluir_no_pacote" not in df_extras.columns:
+                df_extras["incluir_no_pacote"] = True
+            df_extras["subtotal"] = (
+                pd.to_numeric(df_extras["qtde"], errors="coerce").fillna(0.0)
+                * pd.to_numeric(df_extras["valor_unit"], errors="coerce").fillna(0.0)
+            )
             df_extras.to_excel(writer, sheet_name="Itens_Extras", index=False)
 
         df_kits_snap = dataframe_itens_kits_estudo(estudo.get("kits_vinculados"))
@@ -1047,6 +1088,36 @@ def gerar_excel_orcamento(estudo: dict, resumo: dict | None = None) -> bytes:
             "Valor Unit. (R$)": _safe_float(sim.get("valor_minuto_aplicado"), 0.0),
             "Subtotal (R$)": _safe_float(sim.get("tempo_min"), 0.0) * _safe_float(sim.get("valor_minuto_aplicado"), 0.0),
         }]
+        for d in sim.get("diarias_selecionadas", []):
+            q = _safe_float(d.get("qtde"), 0.0)
+            vu = _safe_float(d.get("valor_diaria"), 0.0)
+            linhas_par.append({
+                "Grupo": "Diária",
+                "Descrição": str(d.get("tipo", "")),
+                "Qtde": q,
+                "Valor Unit. (R$)": vu,
+                "Subtotal (R$)": q * vu,
+            })
+        for tx in sim.get("taxas_itens", []):
+            q = _safe_float(tx.get("qtde"), 0.0)
+            vu = _safe_float(tx.get("valor_unit"), 0.0)
+            linhas_par.append({
+                "Grupo": "Taxa / Equipamento",
+                "Descrição": str(tx.get("descricao", "")),
+                "Qtde": q,
+                "Valor Unit. (R$)": vu,
+                "Subtotal (R$)": q * vu,
+            })
+        for ex in sim.get("exames_itens", []):
+            q = _safe_float(ex.get("qtde"), 0.0)
+            vu = _safe_float(ex.get("valor_unit"), 0.0)
+            linhas_par.append({
+                "Grupo": "Exame / SADT",
+                "Descrição": str(ex.get("descricao", "")),
+                "Qtde": q,
+                "Valor Unit. (R$)": vu,
+                "Subtotal (R$)": q * vu,
+            })
         pd.DataFrame(linhas_par).to_excel(writer, sheet_name="Diarias_Taxas_Exames", index=False)
 
     return buf.getvalue()
@@ -1212,12 +1283,37 @@ def gerar_pdf_fechamento(estudo: dict, resumo: dict | None = None) -> tuple[byte
     df_ext = estudo.get("df_extras", tabela_extras_vazia())
     if df_ext is not None and not df_ext.empty:
         story.append(Paragraph("3. Itens Extras / OPME", s_sec))
-        linhas_e = [[Paragraph("Categoria", s_th), Paragraph("Descrição", s_th), Paragraph("Qtde", ParagraphStyle("thr", parent=s_th, alignment=2)), Paragraph("Subtotal", ParagraphStyle("thr", parent=s_th, alignment=2))]]
+        linhas_e = [[
+            Paragraph("Categoria", s_th),
+            Paragraph("Descrição", s_th),
+            Paragraph("Pacote", s_th),
+            Paragraph("Qtde", ParagraphStyle("thr", parent=s_th, alignment=2)),
+            Paragraph("Subtotal", ParagraphStyle("thr", parent=s_th, alignment=2)),
+        ]]
+        tot_fora = 0.0
         for _, r in df_ext.iterrows():
             q = _safe_float(r.get("qtde"), 0.0)
             vu = _safe_float(r.get("valor_unit"), 0.0)
-            linhas_e.append([Paragraph(txt(r.get("categoria")), s_tc), Paragraph(txt(r.get("descricao")), s_tc), Paragraph(num_br(q, 2), s_tr), Paragraph(brl(q * vu), s_tr)])
-        te = Table(linhas_e, colWidths=[largura * 0.18, largura * 0.48, largura * 0.12, largura * 0.22], repeatRows=1)
+            sub_v = q * vu
+            no_pct = bool(r.get("incluir_no_pacote", True)) if "incluir_no_pacote" in df_ext.columns else True
+            if not no_pct:
+                tot_fora += sub_v
+            linhas_e.append([
+                Paragraph(txt(r.get("categoria")), s_tc),
+                Paragraph(txt(r.get("descricao")), s_tc),
+                Paragraph("No pacote" if no_pct else "Fora do pacote", s_tc),
+                Paragraph(num_br(q, 2), s_tr),
+                Paragraph(brl(sub_v), s_tr),
+            ])
+        if tot_fora > 0:
+            linhas_e.append([
+                Paragraph("<b>Informativo: Fora do pacote</b>", s_tc),
+                Paragraph("", s_tc),
+                Paragraph("", s_tc),
+                Paragraph("", s_tr),
+                Paragraph(f"<b>{brl(tot_fora)}</b>", s_tr),
+            ])
+        te = Table(linhas_e, colWidths=[largura * 0.16, largura * 0.40, largura * 0.14, largura * 0.10, largura * 0.20], repeatRows=1)
         te.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), destaque),
             ("GRID", (0, 0), (-1, -1), 0.4, borda),
