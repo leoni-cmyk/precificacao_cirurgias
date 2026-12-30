@@ -1215,3 +1215,229 @@ def gerar_excel_orcamento(estudo: dict, resumo: dict | None = None) -> bytes:
         pd.DataFrame(linhas_par).to_excel(writer, sheet_name="Diarias_Taxas_Exames", index=False)
 
     return buf.getvalue()
+# ======================================================================
+# Exportação do Relatório de Fechamento (.pdf) via ReportLab
+# ======================================================================
+def _nome_arquivo_pdf(estudo: dict) -> str:
+    cad = estudo.get("cadastro", {})
+    cod = re.sub(r"[^A-Za-z0-9_-]", "", str(estudo.get("id", "PREC")))
+    ver = f"v{estudo.get('versao', 1)}"
+    nome = _limpar_txt(cad.get("procedimento", "pacote"))
+    slug = re.sub(r"[^a-z0-9]+", "_", nome).strip("_")[:40] or "pacote"
+    return f"{cod}_{ver}_{slug}.pdf"
+
+
+def gerar_pdf_fechamento(estudo: dict, resumo: dict | None = None) -> tuple[bytes, str]:
+    from pathlib import Path
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.pdfgen import canvas
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    res = resumo or montar_resumo_estudo(estudo)
+    cad = estudo.get("cadastro", {})
+    sim = estudo.get("simulacao", {})
+
+    primaria = colors.HexColor("#0F4C81")
+    destaque = colors.HexColor("#0D7377")
+    fundo = colors.HexColor("#F1F5F9")
+    fundo_ok = colors.HexColor("#ECFDF5")
+    borda = colors.HexColor("#CBD5E1")
+    texto_cor = colors.HexColor("#0F172A")
+    muted = colors.HexColor("#475569")
+
+    def txt(v, fb="—"):
+        if v is None or str(v).strip() == "":
+            return fb
+        return escape(str(v).strip())
+
+    class _Canvas(canvas.Canvas):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._pages = []
+
+        def showPage(self):
+            self._pages.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self):
+            total = len(self._pages)
+            for st_page in self._pages:
+                self.__dict__.update(st_page)
+                w, _ = A4
+                self.saveState()
+                self.setStrokeColor(borda)
+                self.setLineWidth(0.5)
+                self.line(15 * mm, 13 * mm, w - 15 * mm, 13 * mm)
+                self.setFont("Helvetica", 7.5)
+                self.setFillColor(muted)
+                self.drawString(15 * mm, 9 * mm, f"Precificação Cirúrgica  |  Emitido em {agora_str()}")
+                self.drawRightString(w - 15 * mm, 9 * mm, f"Página {self._pageNumber} de {total}")
+                self.restoreState()
+                super().showPage()
+            super().save()
+
+    buf = io.BytesIO()
+    largura = A4[0] - 30 * mm
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=15 * mm,
+        rightMargin=15 * mm,
+        topMargin=14 * mm,
+        bottomMargin=18 * mm,
+    )
+    styles = getSampleStyleSheet()
+    s_h = ParagraphStyle("h", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=13.5, textColor=colors.white, leading=16)
+    s_sub = ParagraphStyle("sub", parent=styles["Normal"], fontName="Helvetica", fontSize=8.5, textColor=colors.HexColor("#DBEAFE"), leading=11)
+    s_sec = ParagraphStyle("sec", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=10, textColor=primaria, spaceBefore=9, spaceAfter=4)
+    s_lbl = ParagraphStyle("lbl", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=7, textColor=muted, leading=9)
+    s_val = ParagraphStyle("val", parent=styles["Normal"], fontName="Helvetica", fontSize=8.5, textColor=texto_cor, leading=11)
+    s_kl = ParagraphStyle("kl", parent=s_lbl, alignment=1)
+    s_kv = ParagraphStyle("kv", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=10.5, textColor=primaria, leading=13, alignment=1)
+    s_kd = ParagraphStyle("kd", parent=s_kv, textColor=destaque, fontSize=11.5)
+    s_th = ParagraphStyle("th", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=7.5, textColor=colors.white, leading=9.5)
+    s_tc = ParagraphStyle("tc", parent=styles["Normal"], fontName="Helvetica", fontSize=7.6, textColor=texto_cor, leading=9.8)
+    s_tr = ParagraphStyle("tr", parent=s_tc, alignment=2)
+
+    story = []
+    hdr = Table([[
+        [
+            Paragraph(f"Fechamento de Pacote — {txt(estudo.get('id'))} v{txt(estudo.get('versao'), '1')}", s_h),
+            Paragraph(f"Procedimento: {txt(cad.get('procedimento'))}", s_sub),
+        ],
+        [
+            Paragraph("STATUS", ParagraphStyle("stl", parent=s_sub, alignment=2, fontSize=7)),
+            Paragraph(txt(estudo.get("status"), "Rascunho").upper(), ParagraphStyle("stv", parent=s_h, alignment=2, fontSize=10.5)),
+            Paragraph(txt(estudo.get("atualizado_em")), ParagraphStyle("std", parent=s_sub, alignment=2, fontSize=7.5)),
+        ],
+    ]], colWidths=[largura * 0.72, largura * 0.28])
+    hdr.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), primaria),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+    ]))
+    story.append(hdr)
+    story.append(Spacer(1, 5))
+
+    def cel(r, v):
+        return [Paragraph(r.upper(), s_lbl), Paragraph(txt(v), s_val)]
+
+    info = Table([
+        [cel("Procedimento", cad.get("procedimento")), cel("TUSS / SIGTAP", cad.get("codigo_tuss_sigtap")), cel("Especialidade", cad.get("especialidade"))],
+        [cel("Sala / Setor", cad.get("sala")), cel("Porte Anestésico", cad.get("porte_anestesico")), cel("Modalidade", cad.get("modalidade"))],
+        [cel("Convênio / Ref.", cad.get("convenio_ref")), cel("Data Referência", cad.get("data_referencia")), cel("Responsável", cad.get("responsavel"))],
+    ], colWidths=[largura * 0.44, largura * 0.28, largura * 0.28])
+    info.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.4, borda),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(info)
+
+    story.append(Paragraph("1. Resumo Financeiro", s_sec))
+    kpis = Table([[
+        [Paragraph("CUSTO TOTAL", s_kl), Paragraph(brl(res["custo_total"]), s_kv)],
+        [Paragraph("MARGEM", s_kl), Paragraph(f"{res['margem_pct']*100:.1f}%".replace(".", ","), s_kv)],
+        [Paragraph("LUCRO ESPERADO", s_kl), Paragraph(brl(res["lucro_esperado"]), s_kv)],
+        [Paragraph("PREÇO PACOTE", s_kl), Paragraph(brl(res["preco_pacote"]), s_kd)],
+    ]], colWidths=[largura / 4.0] * 4)
+    kpis.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (2, 0), fundo),
+        ("BACKGROUND", (3, 0), (3, 0), fundo_ok),
+        ("BOX", (0, 0), (-1, -1), 0.6, borda),
+        ("INNERGRID", (0, 0), (-1, -1), 0.6, borda),
+        ("LINEABOVE", (3, 0), (3, 0), 2.0, destaque),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(kpis)
+
+    story.append(Paragraph("2. Composição de Custos", s_sec))
+    linhas_c = [[Paragraph("Componente", s_th), Paragraph("% Custo", ParagraphStyle("thr", parent=s_th, alignment=2)), Paragraph("Valor (R$)", ParagraphStyle("thr", parent=s_th, alignment=2))]]
+    for k, v in res["componentes"].items():
+        linhas_c.append([Paragraph(txt(k), s_tc), Paragraph(pct(v, res["custo_total"]), s_tr), Paragraph(brl(v), s_tr)])
+    linhas_c.append([Paragraph("<b>CUSTO TOTAL</b>", s_tc), Paragraph("100,0%", s_tr), Paragraph(f"<b>{brl(res['custo_total'])}</b>", s_tr)])
+    linhas_c.append([Paragraph(f"Impostos ({res['impostos_pct']*100:.1f}%) + Glosa ({res['glosa_pct']*100:.1f}%)", s_tc), Paragraph("—", s_tr), Paragraph(brl(res["impostos_rs"] + res["glosa_rs"]), s_tr)])
+    linhas_c.append([Paragraph("Honorários Repassados (fora margem)", s_tc), Paragraph("—", s_tr), Paragraph(brl(res["honorarios_repassados"]), s_tr)])
+    linhas_c.append([Paragraph("<b>PREÇO FINAL</b>", s_tc), Paragraph("—", s_tr), Paragraph(f"<b>{brl(res['preco_final'])}</b>", s_tr)])
+    tc = Table(linhas_c, colWidths=[largura * 0.58, largura * 0.16, largura * 0.26], repeatRows=1)
+    tc.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), primaria),
+        ("GRID", (0, 0), (-1, -1), 0.4, borda),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, fundo]),
+        ("BACKGROUND", (0, -1), (-1, -1), fundo_ok),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+    ]))
+    story.append(tc)
+
+    df_ext = estudo.get("df_extras", tabela_extras_vazia())
+    if df_ext is not None and not df_ext.empty:
+        story.append(Paragraph("3. Itens Extras / OPME", s_sec))
+        linhas_e = [[Paragraph("Categoria", s_th), Paragraph("Descrição", s_th), Paragraph("Qtde", ParagraphStyle("thr", parent=s_th, alignment=2)), Paragraph("Subtotal", ParagraphStyle("thr", parent=s_th, alignment=2))]]
+        for _, r in df_ext.iterrows():
+            q = _safe_float(r.get("qtde"), 0.0)
+            vu = _safe_float(r.get("valor_unit"), 0.0)
+            linhas_e.append([Paragraph(txt(r.get("categoria")), s_tc), Paragraph(txt(r.get("descricao")), s_tc), Paragraph(num_br(q, 2), s_tr), Paragraph(brl(q * vu), s_tr)])
+        te = Table(linhas_e, colWidths=[largura * 0.18, largura * 0.48, largura * 0.12, largura * 0.22], repeatRows=1)
+        te.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), destaque),
+            ("GRID", (0, 0), (-1, -1), 0.4, borda),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, fundo]),
+            ("LEFTPADDING", (0, 0), (-1, -1), 5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+            ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+        ]))
+        story.append(te)
+
+    obs = cad.get("observacoes") or sim.get("observacoes_fechamento")
+    story.append(Paragraph("4. Observações", s_sec))
+    obs_tbl = Table([[Paragraph(txt(obs, "Sem observações registradas."), s_val)]], colWidths=[largura])
+    obs_tbl.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 0.4, borda),
+        ("BACKGROUND", (0, 0), (-1, -1), fundo),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 6),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(obs_tbl)
+    story.append(Spacer(1, 18))
+
+    ass = Table([
+        ["", "", ""],
+        [Paragraph("Responsável pelo Estudo", ParagraphStyle("a1", parent=s_lbl, alignment=1)), "", Paragraph("Aprovação / Diretoria", ParagraphStyle("a2", parent=s_lbl, alignment=1))],
+    ], colWidths=[largura * 0.44, largura * 0.12, largura * 0.44])
+    ass.setStyle(TableStyle([
+        ("LINEABOVE", (0, 1), (0, 1), 0.6, muted),
+        ("LINEABOVE", (2, 1), (2, 1), 0.6, muted),
+        ("TOPPADDING", (0, 1), (-1, 1), 4),
+    ]))
+    story.append(ass)
+
+    doc.build(story, canvasmaker=_Canvas)
+    pdf_bytes = buf.getvalue()
+    nome_arq = _nome_arquivo_pdf(estudo)
+
+    try:
+        import config as cfg
+        if getattr(cfg, "SAVE_PDF_TO_DISK", False):
+            out_dir = Path(getattr(cfg, "PDF_OUTPUT_DIR", "data/pdfs"))
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / nome_arq).write_bytes(pdf_bytes)
+    except Exception:
+        pass
+
+    return pdf_bytes, nome_arq
