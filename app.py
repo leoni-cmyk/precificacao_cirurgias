@@ -35,7 +35,20 @@ MENU_OPCOES = [
     PAG_PARAMETROS,
 ]
 
-st.set_page_config(page_title=cfg.NOME_INSTITUICAO, page_icon=cfg.ICON_APP, layout="wide")
+
+# [PONTO 1 — TOPO] Resolve o logo e configura a aba do navegador
+def _resolver_logo_ui() -> str | None:
+    caminho = Path(__file__).parent / getattr(cfg, "LOGO_PATH", "assets/logo.png")
+    return str(caminho) if caminho.exists() else None
+
+
+_logo_ui = _resolver_logo_ui()
+st.set_page_config(
+    page_title=cfg.NOME_INSTITUICAO,
+    page_icon=_logo_ui or cfg.ICON_APP,
+    layout="wide",
+)
+
 st.markdown(
     """<style>
     .block-container{padding-top:1.6rem;max-width:1600px}
@@ -921,6 +934,16 @@ def pagina_parametros():
             st.success("Salas salvas!")
         st.rerun()
 
+
+# [PONTO 2 — BARRA LATERAL] Logo no topo do menu lateral
+if _logo_ui:
+    if hasattr(st, "logo"):
+        try:
+            st.logo(_logo_ui)
+        except Exception:
+            st.sidebar.image(_logo_ui, width=getattr(cfg, "LOGO_SIZE_SIDEBAR", 140))
+    else:
+        st.sidebar.image(_logo_ui, width=getattr(cfg, "LOGO_SIZE_SIDEBAR", 140))
 
 st.sidebar.title(cfg.NOME_INSTITUICAO)
 menu = st.sidebar.radio("Fluxo e Cadastros", options=MENU_OPCOES, key="menu_nav")
