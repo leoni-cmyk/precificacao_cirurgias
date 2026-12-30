@@ -36,7 +36,6 @@ MENU_OPCOES = [
 ]
 
 
-# [PONTO 1 — TOPO] Resolve o logo e configura a aba do navegador
 def _resolver_logo_ui() -> str | None:
     caminho = Path(__file__).parent / getattr(cfg, "LOGO_PATH", "assets/logo.png")
     return str(caminho) if caminho.exists() else None
@@ -935,17 +934,16 @@ def pagina_parametros():
         st.rerun()
 
 
-# [PONTO 2 — BARRA LATERAL] Logo no topo do menu lateral
 if _logo_ui:
-    if hasattr(st, "logo"):
-        try:
-            st.logo(_logo_ui)
-        except Exception:
-            st.sidebar.image(_logo_ui, width=getattr(cfg, "LOGO_SIZE_SIDEBAR", 140))
-    else:
-        st.sidebar.image(_logo_ui, width=getattr(cfg, "LOGO_SIZE_SIDEBAR", 140))
+    largura_logo = int(getattr(cfg, "LOGO_SIZE_SIDEBAR", 220))
+    _, col_logo, _ = st.sidebar.columns([0.1, 0.8, 0.1])
+    with col_logo:
+        st.image(_logo_ui, width=largura_logo)
 
-st.sidebar.title(cfg.NOME_INSTITUICAO)
+st.sidebar.markdown(
+    f"<h1 style='text-align:center;font-size:1.55rem;line-height:1.2;margin-top:0.25rem;'>{cfg.NOME_INSTITUICAO}</h1>",
+    unsafe_allow_html=True,
+)
 menu = st.sidebar.radio("Fluxo e Cadastros", options=MENU_OPCOES, key="menu_nav")
 ativo_sb = st.session_state["estudo_ativo"]
 if ativo_sb:
